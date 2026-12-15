@@ -1,0 +1,45 @@
+// ============================================================================
+// Maintenance Schedule grid
+// A matrix with contracts on the rows and months on the columns. Each cell lists the visits due
+// that month and is coloured by how they went. MaintenanceSchedule = output of
+// power-query/maintenance_schedule_projection.pq (real ERP jobs plus projected future visits).
+// ============================================================================
+
+// Calculated column: compares the due month with when the visit actually happened.
+// A visit done any time within its due month counts as on time.
+Schedule Status =
+VAR _due = MaintenanceSchedule[Due Date]
+VAR _monthEnd = EOMONTH ( _due, 0 )
+VAR _done = COALESCE ( MaintenanceSchedule[Completed Date], MaintenanceSchedule[Last Visit] )
+VAR _booked = MaintenanceSchedule[Visit Booked]
+VAR _today = TODAY ()
+RETURN
+    SWITCH (
+        TRUE (),
+        MaintenanceSchedule[Job Status] = "Projected", "Projected",
+        NOT ISBLANK ( _done ) && _done <= _monthEnd, "Completed on time",
+        NOT ISBLANK ( _done ), "Completed late",
+        _monthEnd >= _today, "Planned",
+        NOT ISBLANK ( _booked ) && _booked >= _today, "Overdue – visit booked",
+        "Overdue – no visit booked"
+    )
+
+// Measure: cell text, e.g. "Q2 PPM, Major"
+Schedule Tasks =
+CONCATENATEX ( VALUES ( MaintenanceSchedule[Task Short] ), MaintenanceSchedule[Task Short], ", " )
+
+// Measure: cell background (Format > Cell elements > Background colour > Field value).
+// When a cell holds several visits, the most urgent status wins.
+Schedule Cell Colour =
+VAR _s = VALUES ( MaintenanceSchedule[Schedule Status] )
+RETURN
+    SWITCH (
+        TRUE (),
+        ISEMPTY ( _s ), BLANK (),
+        "Overdue – no visit booked" IN _s, "#E06666",
+        "Overdue – visit booked" IN _s, "#FFD966",
+        "Planned" IN _s, "#DDEBF7",
+        "Projected" IN _s, "#EDEDED",
+        "Completed late" IN _s, "#B4A7D6",
+        "#DFF3E4"
+    )

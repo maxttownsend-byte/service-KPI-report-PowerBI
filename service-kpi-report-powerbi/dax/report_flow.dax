@@ -1,0 +1,37 @@
+// ============================================================================
+// Report Flow page
+// Tracks each service report from "sent for internal review" to "sent to the customer".
+// The dates come from two SharePoint lists that a Power Automate flow fills whenever a report
+// e-mail goes out (see power-query/sharepoint_list_loader.pq). Each list is related to Jobs on JobID.
+// ============================================================================
+
+// First time the report went for review (earliest e-mail for the job)
+Date Sent For Review =
+MINX ( RELATEDTABLE ( ReportReviewEmails ), ReportReviewEmails[Date Sent] )
+
+// Who it went to, taken from that same first e-mail
+Sent For Review To =
+VAR _d = Jobs[Date Sent For Review]
+RETURN
+    IF (
+        NOT ISBLANK ( _d ),
+        MAXX ( FILTER ( RELATEDTABLE ( ReportReviewEmails ), ReportReviewEmails[Date Sent] = _d ), ReportReviewEmails[Sent To] )
+    )
+
+Date Sent To Customer =
+MINX ( RELATEDTABLE ( ReportCustomerEmails ), ReportCustomerEmails[Date Sent] )
+
+// Days the report spent with the reviewer
+Days To Review =
+IF (
+    NOT ISBLANK ( Jobs[Date Sent For Review] ) && NOT ISBLANK ( Jobs[Date Sent To Customer] ),
+    MAX ( 0, INT ( Jobs[Date Sent To Customer] ) - INT ( Jobs[Date Sent For Review] ) )
+)
+
+Report Stage =
+SWITCH (
+    TRUE (),
+    NOT ISBLANK ( Jobs[Date Sent To Customer] ), "Sent to customer",
+    NOT ISBLANK ( Jobs[Date Sent For Review] ), "With reviewer",
+    "Not sent for review"
+)

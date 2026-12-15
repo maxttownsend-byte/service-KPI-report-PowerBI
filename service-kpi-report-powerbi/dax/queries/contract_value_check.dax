@@ -1,0 +1,41 @@
+// Data-quality check, run in Power BI Desktop's DAX query view.
+//
+// Lists active contracts whose EXPECTED value for the next 12 months is far from what they
+// actually invoiced over the last 12 months. A big gap usually means the rate lines in the ERP are
+// wrong, not the report: e.g. equipment that was replaced but whose old rate was never zeroed, so
+// both the old and the new rate count (see docs/lessons-learned.md, "A contract worth 6x too much").
+
+EVALUATE
+VAR _today = TODAY ()
+VAR _rows =
+    ADDCOLUMNS (
+        FILTER ( Contracts, Contracts[Status] = "Active" ),
+        "@Expected",
+            CALCULATE (
+                SUM ( ContractBudget[Amount] ),
+                ContractBudget[Date] >= _today,
+                ContractBudget[Date] < EDATE ( _today, 12 )
+            ),
+        "@Invoiced",
+            CALCULATE (
+                SUM ( ContractInvoices[Invoiced] ),
+                ContractInvoices[TaxPoint] >= EDATE ( _today, -12 ),
+                ContractInvoices[TaxPoint] < _today
+            )
+    )
+VAR _flagged =
+    FILTER (
+        _rows,
+        [@Invoiced] > 0
+            && ( DIVIDE ( [@Expected], [@Invoiced] ) > 1.5 || DIVIDE ( [@Expected], [@Invoiced] ) < 0.67 )
+    )
+RETURN
+    SELECTCOLUMNS (
+        _flagged,
+        "Contract", Contracts[ContractNumber],
+        "Site", Contracts[Site],
+        "Expected next 12 months", [@Expected],
+        "Invoiced last 12 months", [@Invoiced],
+        "Ratio", ROUND ( DIVIDE ( [@Expected], [@Invoiced] ), 2 )
+    )
+ORDER BY [Ratio] DESC

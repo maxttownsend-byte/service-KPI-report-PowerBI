@@ -1,0 +1,74 @@
+// ============================================================================
+// Estimator Hit Rate page
+// How many quoted enquiries turned into orders, and how much of the quoted value was won,
+// by estimator and by month. A job counts as quoted if it has a quote date OR an order number
+// (some orders arrive without a formal quote being logged).
+// ============================================================================
+
+// ---- Calculated columns on Jobs -------------------------------------------
+
+// Value of the quote. Uses the job total when there is one; otherwise the sales opportunity's
+// value shared equally across the jobs raised from that opportunity.
+Value Quoted =
+VAR JT = Jobs[JobTotal]
+RETURN IF ( ISBLANK ( JT ) || JT = 0, Jobs[Sales Value], JT )
+
+Sales Value =
+IF ( Jobs[Job Count] > 0, Jobs[Opportunity Value] / Jobs[Job Count], 0 )
+
+// Number of jobs raised from the same sales opportunity (so its value isn't counted twice)
+Job Count =
+VAR CurrentOpportunity = Jobs[SalesOpportunityID]
+RETURN
+    CALCULATE (
+        COUNTROWS ( Jobs ),
+        FILTER ( ALL ( Jobs ), Jobs[SalesOpportunityID] = CurrentOpportunity && NOT ISBLANK ( CurrentOpportunity ) )
+    )
+
+// When the order arrived: the purchase-order attachment date if there is one,
+// otherwise the quote date, otherwise the date the job was logged.
+Order Received =
+IF (
+    ISBLANK ( Jobs[Order Attachment Date] ),
+    IF (
+        ISBLANK ( Jobs[Order no] ),
+        BLANK (),
+        IF ( ISBLANK ( Jobs[QuoteDate] ), Jobs[LoggedDate], Jobs[QuoteDate] )
+    ),
+    Jobs[Order Attachment Date]
+)
+
+// Days a quoted job has been waiting for an order (blank once the order is in)
+Time Without Order =
+IF ( ISBLANK ( Jobs[Order no] ), DATEDIFF ( Jobs[LoggedDate], TODAY (), DAY ) )
+
+
+// ---- Measures ---------------------------------------------------------------
+
+Enquiries Quoted =
+CALCULATE (
+    DISTINCTCOUNT ( Jobs[JobID] ),
+    FILTER ( Jobs, NOT ISBLANK ( Jobs[QuoteDate] ) || NOT ISBLANK ( Jobs[Order no] ) )
+)
+
+// Blank (not 0) when nothing was quoted, so empty months drop off the charts
+Purchase Orders =
+IF (
+    ISBLANK ( [Enquiries Quoted] ),
+    BLANK (),
+    CALCULATE ( DISTINCTCOUNT ( Jobs[JobID] ), NOT ISBLANK ( Jobs[Order no] ) ) + 0
+)
+
+Hit Rate =
+DIVIDE ( [Purchase Orders], [Enquiries Quoted] )
+
+Order Value =
+IF (
+    [Enquiries Quoted] = 0,
+    BLANK (),
+    CALCULATE ( SUM ( Jobs[Value Quoted] ), NOT ISBLANK ( Jobs[Order no] ) ) + 0
+)
+
+// Share of quoted value that was won
+Percentage Earned =
+DIVIDE ( [Order Value], SUM ( Jobs[Value Quoted] ) )

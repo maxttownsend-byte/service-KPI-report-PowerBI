@@ -1,0 +1,87 @@
+createOrReplace
+
+	/// Report e-mails sent for internal review, logged to a SharePoint list by a flow.
+	table ReportReviewEmails
+
+		column JobID
+			dataType: int64
+			formatString: 0
+			summarizeBy: none
+			sourceColumn: JobID
+
+		column 'Date Sent'
+			dataType: dateTime
+			formatString: dd/mm/yyyy hh:nn
+			summarizeBy: none
+			sourceColumn: Date Sent
+
+		column 'Sent To'
+			dataType: string
+			summarizeBy: none
+			sourceColumn: Sent To
+
+		partition ReportReviewEmails = m
+			mode: import
+			source =
+				let
+				    // full version with flexible column matching: power-query/sharepoint_list_loader.pq
+				    Lists = SharePoint.Tables("https://contoso.sharepoint.com/sites/ServiceLists", [Implementation = "2.0"]),
+				    Items = Table.SelectRows(Lists, each [Title] = "Report Sent for Review"){0}[Items],
+				    Kept = Table.SelectColumns(Items, {"JobID", "Date Sent", "Sent To"}),
+				    Typed = Table.TransformColumnTypes(Kept, {{"JobID", Int64.Type}, {"Date Sent", type datetime}, {"Sent To", type text}})
+				in
+				    Typed
+
+	ref table Jobs
+
+		/// Where an open contract job sits against its due month: Backlog, Overdue, Due, Upcoming, No due date.
+		column 'Works Status' =
+				VAR _d = Jobs[Due]
+				VAR _t = TODAY ()
+				VAR _monthDiff = ( YEAR ( _d ) - YEAR ( _t ) ) * 12 + MONTH ( _d ) - MONTH ( _t )
+				RETURN
+				    SWITCH (
+				        TRUE (),
+				        ISBLANK ( _d ), "No due date",
+				        _monthDiff <= -2, "Backlog",
+				        _monthDiff = -1, "Overdue",
+				        _monthDiff = 0, "Due",
+				        "Upcoming"
+				    )
+			dataType: string
+			summarizeBy: none
+			sortByColumn: 'Works Status Order'
+			displayFolder: Contract Works
+
+		column 'Works Status Order' =
+				VAR _d = Jobs[Due]
+				VAR _t = TODAY ()
+				VAR _monthDiff = ( YEAR ( _d ) - YEAR ( _t ) ) * 12 + MONTH ( _d ) - MONTH ( _t )
+				RETURN SWITCH ( TRUE (), ISBLANK ( _d ), 5, _monthDiff <= -2, 1, _monthDiff = -1, 2, _monthDiff = 0, 3, 4 )
+			dataType: int64
+			isHidden
+			formatString: 0
+			summarizeBy: none
+			displayFolder: Contract Works
+
+		/// Days from the last visit to today, or to the completed date once completed (never below 0).
+		column 'Time To Generate' =
+				VAR _visit = Jobs[LastVisitDate]
+				VAR _end = IF ( ISBLANK ( Jobs[Completed] ), TODAY (), Jobs[Completed] )
+				RETURN IF ( ISBLANK ( _visit ), BLANK (), MAX ( 0, INT ( _end ) - INT ( _visit ) ) )
+			dataType: int64
+			formatString: 0
+			summarizeBy: average
+			displayFolder: Awaiting Complete
+
+		/// First time the report was sent for review. NOTE: a new name on purpose; see docs/lessons-learned.md
+		/// ("Replacing a date column in TMDL").
+		column 'Date Sent For Review' = MINX ( RELATEDTABLE ( ReportReviewEmails ), ReportReviewEmails[Date Sent] )
+			dataType: dateTime
+			formatString: dd/mm/yyyy
+			summarizeBy: none
+			displayFolder: Report Flow
+
+	relationship ReportReviewEmails_Jobs
+		fromColumn: ReportReviewEmails.JobID
+		toColumn: Jobs.JobID

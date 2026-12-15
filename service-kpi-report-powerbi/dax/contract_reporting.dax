@@ -1,0 +1,88 @@
+// ============================================================================
+// Contract reporting pages
+// Expected contract value (from the invoice schedule built in Power Query) against invoices
+// actually raised, plus renewal and expiry tracking.
+// ContractBudget = output of power-query/contract_invoice_schedule.pq
+// ============================================================================
+
+// ---- Calculated columns -----------------------------------------------------
+
+// ContractBudget[Year Label]: "This year" moves forward on its own every January,
+// so no slicer needs updating by hand.
+Year Label =
+IF ( YEAR ( ContractBudget[Date] ) = YEAR ( TODAY () ), "This year", FORMAT ( YEAR ( ContractBudget[Date] ), "0" ) )
+
+// ContractBudget[Due]
+Due =
+IF ( ContractBudget[Date] >= TODAY (), "Still to invoice", "Already due" )
+
+// ContractInvoices[Year Label] (same idea, on the invoices actually raised)
+Year Label =
+IF ( YEAR ( ContractInvoices[TaxPoint] ) = YEAR ( TODAY () ), "This year", FORMAT ( YEAR ( ContractInvoices[TaxPoint] ), "0" ) )
+
+// ContractInvoices[Site Name]: the site with "INVOICE ONLY" / "Invoicing Only" taken out
+// (a naming habit in the ERP), and stray dashes and brackets tidied. Falls back to the customer.
+Site Name =
+VAR _site = ContractInvoices[Contract Site]
+VAR _p1 = SEARCH ( "INVOICING ONLY", _site, 1, 0 )
+VAR _a = IF ( _p1 > 0, REPLACE ( _site, _p1, 14, "" ), _site )
+VAR _p2 = SEARCH ( "INVOICE ONLY", _a, 1, 0 )
+VAR _b = TRIM ( SUBSTITUTE ( IF ( _p2 > 0, REPLACE ( _a, _p2, 12, "" ), _a ), "()", "" ) )
+VAR _c = TRIM ( IF ( LEFT ( _b, 1 ) = "-", MID ( _b, 2, 500 ), _b ) )
+VAR _e = TRIM ( IF ( RIGHT ( _c, 1 ) = "-", LEFT ( _c, LEN ( _c ) - 1 ), _c ) )
+RETURN IF ( _e = "", ContractInvoices[Customer], _e )
+
+// ContractInvoices[Contract]: "397 – Northfield Hospital", what the search box searches
+Contract =
+FORMAT ( ContractInvoices[ContractID], "0" ) & " – " & ContractInvoices[Site Name]
+
+// Contracts[Contract Length (Months)]
+Contract Length (Months) =
+DATEDIFF ( Contracts[StartDate], Contracts[EndDate] + 1, MONTH )
+
+// Contracts[Contract Term]: the split the service manager asked for
+Contract Term =
+VAR _m = Contracts[Contract Length (Months)]
+RETURN IF ( ISBLANK ( _m ), BLANK (), IF ( _m <= 24, "2 years or less", "Over 2 years" ) )
+
+// Contracts[Expiry Band] (with a matching hidden "Expiry Band Order" column for sorting)
+Expiry Band =
+VAR _t = TODAY ()
+VAR _e = Contracts[EndDate]
+RETURN
+    SWITCH (
+        TRUE (),
+        Contracts[Status] <> "Active", "Completed",
+        _e < _t, "Past end date",
+        _e <= _t + 90, "Within 90 days",
+        _e <= EDATE ( _t, 12 ), "91 days to 1 year",
+        _e <= EDATE ( _t, 36 ), "1 to 3 years",
+        "Over 3 years"
+    )
+
+// Contracts[Renewal Check]
+Renewal Check =
+IF (
+    NOT ISBLANK ( Contracts[RenewalDate] ) && Contracts[RenewalDate] < Contracts[EndDate],
+    "To be renewed",
+    "Ending"
+)
+
+
+// ---- Measures (used in the contract tables; "+ 0" shows £0 rather than a blank row) ----
+
+Annual Contract Value =
+CALCULATE ( SUM ( ContractBudget[Amount] ), ContractBudget[Year Label] = "This year" ) + 0
+
+Lifetime Contract Value =
+SUM ( ContractBudget[Amount] ) + 0
+
+Invoiced This Year =
+CALCULATE ( SUM ( ContractInvoices[Invoiced] ), ContractInvoices[Year Label] = "This year" ) + 0
+
+Value Due To Be Invoiced =
+CALCULATE (
+    SUM ( ContractBudget[Amount] ),
+    ContractBudget[Year Label] = "This year",
+    ContractBudget[Due] = "Still to invoice"
+) + 0

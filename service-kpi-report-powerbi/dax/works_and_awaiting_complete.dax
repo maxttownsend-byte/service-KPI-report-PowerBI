@@ -1,0 +1,76 @@
+// ============================================================================
+// Contract Works, Awaiting Complete and Completion Jobs pages
+// All calculated columns on Jobs. The pages are tables and charts built on these columns with
+// implicit aggregations (Max, Average, Count), so no extra measures are needed.
+// ============================================================================
+
+// Where an open contract job sits against its due MONTH (maintenance is planned by month, not day):
+// Backlog = due 2+ months ago, Overdue = due last month, Due = this month, Upcoming, No due date.
+Works Status =
+VAR _d = Jobs[Due]
+VAR _t = TODAY ()
+VAR _monthDiff = ( YEAR ( _d ) - YEAR ( _t ) ) * 12 + MONTH ( _d ) - MONTH ( _t )
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( _d ), "No due date",
+        _monthDiff <= -2, "Backlog",
+        _monthDiff = -1, "Overdue",
+        _monthDiff = 0, "Due",
+        "Upcoming"
+    )
+
+// Hidden. Set as "Sort by column" for Works Status, so every visual lists
+// Backlog, Overdue, Due, Upcoming, No due date in that order.
+Works Status Order =
+VAR _d = Jobs[Due]
+VAR _t = TODAY ()
+VAR _monthDiff = ( YEAR ( _d ) - YEAR ( _t ) ) * 12 + MONTH ( _d ) - MONTH ( _t )
+RETURN
+    SWITCH ( TRUE (), ISBLANK ( _d ), 5, _monthDiff <= -2, 1, _monthDiff = -1, 2, _monthDiff = 0, 3, 4 )
+
+// Legend for the "booked / not booked" chart, grouped by Works Status
+Works Booked =
+IF ( ISBLANK ( Jobs[VisitDate] ), "Not booked", "Booked" )
+
+// Time to generate (the service manager's definition): days from the last site visit to today,
+// or to the completed date once the job is completed. Never below 0.
+// On the Awaiting Complete page, "longest time without a visit" by customer is simply
+// Max of this column with Customer on the rows.
+Time To Generate =
+VAR _visit = Jobs[LastVisitDate]
+VAR _end = IF ( ISBLANK ( Jobs[Completed] ), TODAY (), Jobs[Completed] )
+RETURN IF ( ISBLANK ( _visit ), BLANK (), MAX ( 0, INT ( _end ) - INT ( _visit ) ) )
+
+// First line of the job's "To Do" text, for a readable table
+Description =
+VAR _t = SUBSTITUTE ( COALESCE ( Jobs[ToDo], "" ), UNICHAR ( 13 ), "" )
+RETURN LEFT ( _t, FIND ( UNICHAR ( 10 ), _t & UNICHAR ( 10 ) ) - 1 )
+
+// First line of the latest job notes (JobNotes is loaded from the ERP in Power Query)
+Last Update =
+MAXX ( RELATEDTABLE ( JobNotes ), JobNotes[Last Update] )
+
+// Who has to act next. The team writes a free-text "Authority" note on each job; these rules turn
+// it, plus the ERP status, into one of a few actions. The keyword lists are placeholders: in the
+// real report they hold the names of the managers and estimators who appear in those notes.
+Next Action =
+VAR _auth = LOWER ( TRIM ( COALESCE ( Jobs[Authority], "" ) ) )
+VAR _status = LOWER ( TRIM ( COALESCE ( Jobs[Status], "" ) ) )
+VAR _authBlank = LEN ( _auth ) = 0
+VAR _bookingStatus = _status IN { "awaiting complete", "site attended", "further work required" }
+RETURN
+    SWITCH (
+        TRUE (),
+        _authBlank && NOT ISBLANK ( Jobs[VisitDate] ), "booked in",
+        _status IN { "waiting acceptance", "notification sent" }, "booked in",
+        CONTAINSSTRING ( _auth, "manager" ), "manager to advise",
+        CONTAINSSTRING ( _auth, "estimator" ), "estimator to do",
+        CONTAINSSTRING ( _auth, "has parts" ) || CONTAINSSTRING ( _auth, "parts with" )
+            || CONTAINSSTRING ( _auth, "parts in" ) || CONTAINSSTRING ( _auth, "site" ), "to be booked",
+        CONTAINSSTRING ( _auth, "invoice" ), "put to invoice",
+        _authBlank && _bookingStatus && ISBLANK ( Jobs[VisitDate] ), "to be booked",
+        _status IN { "unallocated", "parts in" }, "to be booked",
+        _authBlank && NOT _bookingStatus, Jobs[Status],
+        BLANK ()
+    )
